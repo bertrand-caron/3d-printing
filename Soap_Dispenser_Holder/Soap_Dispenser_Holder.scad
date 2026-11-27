@@ -10,11 +10,34 @@
 // "full": the holder
 // "fit_test": thin-walled copies of the toothbrush bores and comb slit only (full height, to test the fit)
 // "bottle_test": bottom ring of the holder only (to test the bottle fit)
-PART = "full"; // ["full", "fit_test", "bottle_test"]
+// "toothpaste": the toothpaste module only (separate print, own screws)
+// "toothpaste_preview": the toothpaste module with an approximate tube in it (to visualise; do not print)
+// "toothpaste_tube": the approximate tube on its own, cap down at the origin (to review its shape)
+PART = "full"; // ["full", "fit_test", "bottle_test", "toothpaste", "toothpaste_preview", "toothpaste_tube"]
 // Wall thickness around the bores / slit for the fit test print
 TEST_WALL = 1.6; // mm
 // Height of the bottle test print (floor included)
 BOTTLE_TEST_HEIGHT = 12; // mm
+
+/* [Toothpaste] */
+// Add the toothpaste module to the left of the holder in the "full" part
+// (PART = "toothpaste" prints it on its own, e.g. to add to an already printed holder)
+TOOTHPASTE = false;
+// The tube stands cap down (Sensodyne Daily Care + whitening 100 g):
+// body (oval, short axis along X), then a shoulder tapering to the flip cap
+TP_BODY = [28, 31];     // mm
+TP_SHOULDER_H = 7;      // mm
+TP_CAP_H = 21;          // mm
+TP_CAP_D = 18;          // mm (15 mm cylinder, 18 mm across the flip-lid hinge)
+// Clearance per side around the body and the cap
+TP_CLEARANCE = 0.5; // mm
+// Lead-in chamfer at the rim of the bore
+TP_CHAMFER = 1; // mm
+// Drain hole under the cap
+TP_DRAIN_DIAMETER = 6; // mm
+// Preview only: tube length from the crimp to the shoulder, crimp width and thickness
+TP_TUBE_LENGTH = 150;  // mm
+TP_CRIMP = [45, 1];    // mm
 
 /* [Layout] */
 // Put the toothbrush holes and comb slit on the left (true) or right (false), seen from the front
@@ -260,16 +283,18 @@ function tb_center(k) =
      OUTER_WALL + BAY_D * (j + 0.5) / n];
 
 // ---------------------------------------------------------------- parts
-module body() {
-    // Convex footprint, so a hull of three slices gives the bottom and top chamfers
+// Rounded box with bottom and top outer chamfers (convex footprint, so a hull of three slices works)
+module rounded_box(size) {
     hull() {
-        linear_extrude(EPS) offset(delta = -BOTTOM_CHAMFER) rounded_rect([TOTAL_LENGTH, DEPTH], OUTER_RADIUS);
+        linear_extrude(EPS) offset(delta = -BOTTOM_CHAMFER) rounded_rect([size[0], size[1]], OUTER_RADIUS);
         translate([0, 0, BOTTOM_CHAMFER])
-            linear_extrude(HEIGHT - BOTTOM_CHAMFER - TOP_CHAMFER) rounded_rect([TOTAL_LENGTH, DEPTH], OUTER_RADIUS);
-        translate([0, 0, HEIGHT - EPS])
-            linear_extrude(EPS) offset(delta = -TOP_CHAMFER) rounded_rect([TOTAL_LENGTH, DEPTH], OUTER_RADIUS);
+            linear_extrude(size[2] - BOTTOM_CHAMFER - TOP_CHAMFER) rounded_rect([size[0], size[1]], OUTER_RADIUS);
+        translate([0, 0, size[2] - EPS])
+            linear_extrude(EPS) offset(delta = -TOP_CHAMFER) rounded_rect([size[0], size[1]], OUTER_RADIUS);
     }
 }
+
+module body() { rounded_box([TOTAL_LENGTH, DEPTH, HEIGHT]); }
 
 module bottle_pocket() {
     // Floor chamfer
@@ -531,8 +556,124 @@ if (PART == "fit_test") {
 }
 }
 
-// The model is built with the accessories on the right (+X); mirror it to put them on the left
-if (ACCESSORIES_ON_LEFT)
-    translate([TOTAL_LENGTH, 0, 0]) mirror([1, 0, 0]) part();
-else
-    part();
+// ---------------------------------------------------------------- toothpaste module
+// Cap down: the cap drops into a round cup, the shoulder sits on a tapered seat that centres the
+// tube, and the body is held by a snug oval bore up to the rim. The part inside the module (cap,
+// shoulder, lower body) stays round as the tube is squeezed and rolled from the crimp end.
+TP_BORE = [TP_BODY[0] + 2 * TP_CLEARANCE, TP_BODY[1] + 2 * TP_CLEARANCE];
+TP_CUP_D = TP_CAP_D + 2 * TP_CLEARANCE;
+TP_CUP_TOP = FLOOR_THICKNESS + TP_CAP_H;
+TP_BODY_Z = TP_CUP_TOP + TP_SHOULDER_H;          // where the body bore starts
+TP_SHELL_X = TP_BORE[0] + 2 * TUBE_WALL;
+TP_IN_X = TP_SHELL_X - 0.5;                       // shell overlaps the side walls slightly
+TP_W = TP_IN_X + 2 * OUTER_WALL;                  // module width (X)
+TP_CX = TP_W / 2;
+TP_CY = DEPTH / 2;
+// Screwdriver path: round-ended slot through the front wall and the front and back of the
+// shell, above the shoulder; back screws at the ends of that slot
+TP_SLOT_Z = [TP_BODY_Z + 3, HEIGHT - WINDOW_TOP_MARGIN];
+TP_SCREW_Z = [TP_SLOT_Z[0] + SCREW_ACCESS_WIDTH / 2, TP_SLOT_Z[1] - SCREW_ACCESS_WIDTH / 2];
+
+assert(TP_BORE[1] + 2 * TUBE_WALL <= BAY_D, "toothpaste bore does not fit in the depth");
+assert(TP_SLOT_Z[1] - TP_SLOT_Z[0] >= 2 * SCREW_ACCESS_WIDTH, "no room for the toothpaste screws");
+
+module tp_oval(size, h) { scale([size[0] / size[1], 1, 1]) cylinder(d = size[1], h = h); }
+
+// Cap cup + shoulder seat + body bore, grown by `g` (g = 0 is the cavity itself)
+module tp_shape(g) {
+    cup = TP_CUP_D + 2 * g;
+    bore = [TP_BORE[0] + 2 * g, TP_BORE[1] + 2 * g];
+    z0 = g > 0 ? 0 : FLOOR_THICKNESS;
+    translate([0, 0, z0]) cylinder(d = cup, h = TP_CUP_TOP - z0 + EPS);
+    hull() {
+        translate([0, 0, TP_CUP_TOP]) cylinder(d = cup, h = EPS);
+        translate([0, 0, TP_BODY_Z]) tp_oval(bore, EPS);
+    }
+    translate([0, 0, TP_BODY_Z]) tp_oval(bore, HEIGHT - TP_BODY_Z + (g > 0 ? 0 : 1));
+    if (g == 0) hull() {
+        translate([0, 0, HEIGHT - TP_CHAMFER]) tp_oval(bore, EPS);
+        translate([0, 0, HEIGHT]) tp_oval([bore[0] + 2 * TP_CHAMFER, bore[1] + 2 * TP_CHAMFER], 1);
+    }
+}
+
+// Vertical round-ended slot centred on x = 0, between z[0] and z[1]
+module tp_slot_2d(z) {
+    translate([-SCREW_ACCESS_WIDTH / 2, z[0]])
+        rounded_rect([SCREW_ACCESS_WIDTH, z[1] - z[0]], SCREW_ACCESS_WIDTH / 2);
+}
+
+module toothpaste_module() {
+    shell_y = [TP_CY - TP_BORE[1] / 2 - TUBE_WALL, TP_CY + TP_BORE[1] / 2 + TUBE_WALL];
+    difference() {
+        union() {
+            difference() {
+                rounded_box([TP_W, DEPTH, HEIGHT]);
+                translate([OUTER_WALL, OUTER_WALL, FLOOR_THICKNESS])
+                    linear_extrude(HEIGHT) rounded_rect([TP_IN_X, BAY_D], INNER_RADIUS);
+                // End walls stay solid (cleaner visible end, easier to wipe; cutouts would save ~3 g)
+            }
+            intersection() {
+                rounded_box([TP_W, DEPTH, HEIGHT]);
+                translate([TP_CX, TP_CY, 0]) tp_shape(TUBE_WALL);
+            }
+        }
+        translate([TP_CX, TP_CY, 0]) tp_shape(0);
+        // Drain under the cap, and in the floor in front of / behind the shell
+        translate([TP_CX, TP_CY, -1]) cylinder(d = TP_DRAIN_DIAMETER, h = FLOOR_THICKNESS + 2);
+        for (y = [(OUTER_WALL + shell_y[0]) / 2, (shell_y[1] + DEPTH - OUTER_WALL) / 2])
+            translate([TP_CX, y, -1]) cylinder(d = 6, h = FLOOR_THICKNESS + 2);
+        // Front wall slot, on the same bands as the triangle windows
+        translate([TP_CX, 0, 0]) xz_cut(OUTER_WALL) tp_slot_2d([WIN_Z0, HEIGHT - WINDOW_TOP_MARGIN]);
+        // Screwdriver path through both sides of the shell, above the shoulder seat
+        // (cut from the front wall's inner face, stopping short of the back wall)
+        translate([TP_CX, OUTER_WALL, 0]) xz_cut(shell_y[1] + 0.5 - OUTER_WALL) tp_slot_2d(TP_SLOT_Z);
+        // Back screws, head on the inside
+        for (z = TP_SCREW_Z)
+            translate([TP_CX, DEPTH, z]) rotate([90, 0, 0]) screw_hole(OUTER_WALL);
+        if (DRAIN_CHANNELS)
+            translate([TP_CX - TUBE_CHANNEL_WIDTH / 2, -1, -1]) cube([TUBE_CHANNEL_WIDTH, DEPTH + 2, CHANNEL_HEIGHT + 1]);
+    }
+}
+
+// Approximate tube for visualisation, cap down: cap, shoulder, round body, then flattening to
+// the crimp at the top (a hull of a circle and a flat strip interpolates like a real tube)
+module toothpaste_tube() {
+    flat_start = TP_BODY_Z + TP_TUBE_LENGTH * 0.55;
+    top = TP_BODY_Z + TP_TUBE_LENGTH;
+    translate([TP_CX, TP_CY, 0]) {
+        translate([0, 0, FLOOR_THICKNESS]) scale([15 / TP_CAP_D, 1, 1]) cylinder(d = TP_CAP_D, h = TP_CAP_H);
+        hull() {
+            translate([0, 0, TP_CUP_TOP]) cylinder(d = 15, h = EPS);
+            translate([0, 0, TP_BODY_Z]) tp_oval(TP_BODY, EPS);
+        }
+        // Round body, then flattening (thinner and wider) up to the crimp seal
+        translate([0, 0, TP_BODY_Z]) tp_oval(TP_BODY, flat_start - TP_BODY_Z + EPS);
+        hull() {
+            translate([0, 0, flat_start]) tp_oval(TP_BODY, EPS);
+            translate([-TP_CRIMP[1] / 2, -TP_CRIMP[0] / 2, top - 8]) cube([TP_CRIMP[1], TP_CRIMP[0], 8]);
+        }
+    }
+}
+
+if (PART == "toothpaste" || PART == "toothpaste_preview" || (TOOTHPASTE && PART == "full"))
+    echo(str("Toothpaste module (X x Y x Z): ", TP_W, " x ", DEPTH, " x ", HEIGHT,
+             " mm; back screws at ", TP_SCREW_Z, " mm from the bottom"));
+
+// ---------------------------------------------------------------- output
+if (PART == "toothpaste") {
+    toothpaste_module();
+} else if (PART == "toothpaste_tube") {
+    translate([-TP_CX, -TP_CY, -FLOOR_THICKNESS]) toothpaste_tube();
+} else if (PART == "toothpaste_preview") {
+    toothpaste_module();
+    color([0.2, 0.4, 0.9]) toothpaste_tube();
+} else {
+    // The model is built with the accessories on the right (+X); mirror it to put them on the left
+    if (ACCESSORIES_ON_LEFT)
+        translate([TOTAL_LENGTH, 0, 0]) mirror([1, 0, 0]) part();
+    else
+        part();
+    // Toothpaste module always sits to the left of the holder
+    if (TOOTHPASTE && PART == "full")
+        translate([-TP_W, 0, 0]) toothpaste_module();
+}
