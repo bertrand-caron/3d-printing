@@ -23,9 +23,13 @@ BOTTLE_TEST_HEIGHT = 12; // mm
 // Add the toothpaste module to the left of the holder in the "full" part
 // (PART = "toothpaste" prints it on its own, e.g. to add to an already printed holder)
 TOOTHPASTE = false;
-// The tube stands cap down (Sensodyne Daily Care + whitening 100 g):
-// body (oval, short axis along X), then a shoulder tapering to the flip cap
-TP_BODY = [28, 31];     // mm
+// The tube stands cap down (Sensodyne Daily Care + whitening 100 g, measured full):
+// body (oval, short axis along X), then a shoulder tapering to the flip cap.
+// The body flattens linearly towards the crimp: TP_BODY just above the shoulder,
+// TP_BODY_UPPER at TP_BODY_UPPER_H above the shoulder (~ the rim of the module)
+TP_BODY = [30, 32];       // mm
+TP_BODY_UPPER = [24, 34]; // mm
+TP_BODY_UPPER_H = 45;     // mm
 TP_SHOULDER_H = 7;      // mm
 TP_CAP_H = 21;          // mm
 TP_CAP_D = 18;          // mm (15 mm cylinder, 18 mm across the flip-lid hinge)
@@ -560,11 +564,17 @@ if (PART == "fit_test") {
 // Cap down: the cap drops into a round cup, the shoulder sits on a tapered seat that centres the
 // tube, and the body is held by a snug oval bore up to the rim. The part inside the module (cap,
 // shoulder, lower body) stays round as the tube is squeezed and rolled from the crimp end.
-TP_BORE = [TP_BODY[0] + 2 * TP_CLEARANCE, TP_BODY[1] + 2 * TP_CLEARANCE];
 TP_CUP_D = TP_CAP_D + 2 * TP_CLEARANCE;
 TP_CUP_TOP = FLOOR_THICKNESS + TP_CAP_H;
 TP_BODY_Z = TP_CUP_TOP + TP_SHOULDER_H;          // where the body bore starts
-TP_SHELL_X = TP_BORE[0] + 2 * TUBE_WALL;
+// Tube body size at height z above the shoulder (linear taper, extrapolated)
+function tp_body_at(z) = TP_BODY + (TP_BODY_UPPER - TP_BODY) * z / TP_BODY_UPPER_H;
+TP_BODY_RIM = tp_body_at(HEIGHT - TP_BODY_Z);
+// The tube goes in from the top, so every bore section must pass the tube sections below it:
+// per axis, the bore never narrows upwards (X stays at the full width, Y widens to the rim)
+TP_BORE = [for (i = [0, 1]) TP_BODY[i] + 2 * TP_CLEARANCE];                        // at the shoulder
+TP_BORE_RIM = [for (i = [0, 1]) max(TP_BODY[i], TP_BODY_RIM[i]) + 2 * TP_CLEARANCE]; // at the rim
+TP_SHELL_X = TP_BORE_RIM[0] + 2 * TUBE_WALL;
 TP_IN_X = TP_SHELL_X - 0.5;                       // shell overlaps the side walls slightly
 TP_W = TP_IN_X + 2 * OUTER_WALL;                  // module width (X)
 TP_CX = TP_W / 2;
@@ -574,7 +584,7 @@ TP_CY = DEPTH / 2;
 TP_SLOT_Z = [TP_BODY_Z + 3, HEIGHT - WINDOW_TOP_MARGIN];
 TP_SCREW_Z = [TP_SLOT_Z[0] + SCREW_ACCESS_WIDTH / 2, TP_SLOT_Z[1] - SCREW_ACCESS_WIDTH / 2];
 
-assert(TP_BORE[1] + 2 * TUBE_WALL <= BAY_D, "toothpaste bore does not fit in the depth");
+assert(TP_BORE_RIM[1] + 2 * TUBE_WALL <= BAY_D, "toothpaste bore does not fit in the depth");
 assert(TP_SLOT_Z[1] - TP_SLOT_Z[0] >= 2 * SCREW_ACCESS_WIDTH, "no room for the toothpaste screws");
 
 module tp_oval(size, h) { scale([size[0] / size[1], 1, 1]) cylinder(d = size[1], h = h); }
@@ -583,16 +593,20 @@ module tp_oval(size, h) { scale([size[0] / size[1], 1, 1]) cylinder(d = size[1],
 module tp_shape(g) {
     cup = TP_CUP_D + 2 * g;
     bore = [TP_BORE[0] + 2 * g, TP_BORE[1] + 2 * g];
+    rim = [TP_BORE_RIM[0] + 2 * g, TP_BORE_RIM[1] + 2 * g];
     z0 = g > 0 ? 0 : FLOOR_THICKNESS;
     translate([0, 0, z0]) cylinder(d = cup, h = TP_CUP_TOP - z0 + EPS);
     hull() {
         translate([0, 0, TP_CUP_TOP]) cylinder(d = cup, h = EPS);
         translate([0, 0, TP_BODY_Z]) tp_oval(bore, EPS);
     }
-    translate([0, 0, TP_BODY_Z]) tp_oval(bore, HEIGHT - TP_BODY_Z + (g > 0 ? 0 : 1));
+    hull() {
+        translate([0, 0, TP_BODY_Z]) tp_oval(bore, EPS);
+        translate([0, 0, HEIGHT - EPS]) tp_oval(rim, EPS);
+    }
     if (g == 0) hull() {
-        translate([0, 0, HEIGHT - TP_CHAMFER]) tp_oval(bore, EPS);
-        translate([0, 0, HEIGHT]) tp_oval([bore[0] + 2 * TP_CHAMFER, bore[1] + 2 * TP_CHAMFER], 1);
+        translate([0, 0, HEIGHT - TP_CHAMFER]) tp_oval(rim, EPS);
+        translate([0, 0, HEIGHT]) tp_oval([rim[0] + 2 * TP_CHAMFER, rim[1] + 2 * TP_CHAMFER], 1);
     }
 }
 
@@ -603,7 +617,7 @@ module tp_slot_2d(z) {
 }
 
 module toothpaste_module() {
-    shell_y = [TP_CY - TP_BORE[1] / 2 - TUBE_WALL, TP_CY + TP_BORE[1] / 2 + TUBE_WALL];
+    shell_y = [TP_CY - TP_BORE_RIM[1] / 2 - TUBE_WALL, TP_CY + TP_BORE_RIM[1] / 2 + TUBE_WALL];
     difference() {
         union() {
             difference() {
@@ -635,10 +649,10 @@ module toothpaste_module() {
     }
 }
 
-// Approximate tube for visualisation, cap down: cap, shoulder, round body, then flattening to
-// the crimp at the top (a hull of a circle and a flat strip interpolates like a real tube)
+// Approximate tube for visualisation, cap down: cap, shoulder, then a body flattening linearly
+// through the two measured sections to the crimp at the top
 module toothpaste_tube() {
-    flat_start = TP_BODY_Z + TP_TUBE_LENGTH * 0.55;
+    upper = TP_BODY_Z + TP_BODY_UPPER_H;
     top = TP_BODY_Z + TP_TUBE_LENGTH;
     translate([TP_CX, TP_CY, 0]) {
         translate([0, 0, FLOOR_THICKNESS]) scale([15 / TP_CAP_D, 1, 1]) cylinder(d = TP_CAP_D, h = TP_CAP_H);
@@ -646,17 +660,20 @@ module toothpaste_tube() {
             translate([0, 0, TP_CUP_TOP]) cylinder(d = 15, h = EPS);
             translate([0, 0, TP_BODY_Z]) tp_oval(TP_BODY, EPS);
         }
-        // Round body, then flattening (thinner and wider) up to the crimp seal
-        translate([0, 0, TP_BODY_Z]) tp_oval(TP_BODY, flat_start - TP_BODY_Z + EPS);
+        // Body flattening (thinner and wider) up to the crimp seal
         hull() {
-            translate([0, 0, flat_start]) tp_oval(TP_BODY, EPS);
+            translate([0, 0, TP_BODY_Z]) tp_oval(TP_BODY, EPS);
+            translate([0, 0, upper]) tp_oval(TP_BODY_UPPER, EPS);
+        }
+        hull() {
+            translate([0, 0, upper]) tp_oval(TP_BODY_UPPER, EPS);
             translate([-TP_CRIMP[1] / 2, -TP_CRIMP[0] / 2, top - 8]) cube([TP_CRIMP[1], TP_CRIMP[0], 8]);
         }
     }
 }
 
 if (PART == "toothpaste" || PART == "toothpaste_preview" || (TOOTHPASTE && PART == "full"))
-    echo(str("Toothpaste module (X x Y x Z): ", TP_W, " x ", DEPTH, " x ", HEIGHT,
+    echo(str("Toothpaste bore: ", TP_BORE, " mm at the shoulder, ", TP_BORE_RIM, " mm at the rim; module (X x Y x Z): ", TP_W, " x ", DEPTH, " x ", HEIGHT,
              " mm; back screws at ", TP_SCREW_Z, " mm from the bottom"));
 
 // ---------------------------------------------------------------- output
